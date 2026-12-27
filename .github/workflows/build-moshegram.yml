@@ -78,6 +78,15 @@ jobs:
         run: |
           echo "$KEYSTORE_BASE64" | base64 -d > upstream/moshegram-release.keystore
 
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-moshegram-v1
+          restore-keys: gradle-${{ runner.os }}-
+
       - name: Build MosheGram Release APK
         working-directory: upstream
         run: |
@@ -87,7 +96,7 @@ jobs:
       - name: Package APK, SHA256, size, and QA report
         run: |
           mkdir -p dist
-          APK="$(find upstream -name '*release*.apk' | head -n 1)"
+          find upstream -iname '*.apk' -print; APK="$(find upstream -iname '*.apk' | sort | head -n 1)"
           if [ -z "$APK" ]; then
             echo "ERROR: No release APK produced!"
             exit 1
