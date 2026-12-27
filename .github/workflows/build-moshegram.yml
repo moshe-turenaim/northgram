@@ -1,0 +1,110 @@
+name: Build MosheGram APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+jobs:
+  verify-and-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout MosheGram repository
+        uses: actions/checkout@v4
+
+      - name: Run local secret scan
+        run: python3 scripts/secret_scan.py .
+
+      - name: Run MosheGram core unit tests
+        run: python3 tests/test_core.py
+
+      - name: Verify required GitHub Secrets exist (no values printed)
+        env:
+          HAS_API_ID: ${{ secrets.TELEGRAM_API_ID != '' }}
+          HAS_API_HASH: ${{ secrets.TELEGRAM_API_HASH != '' }}
+          HAS_KS: ${{ secrets.KEYSTORE_BASE64 != '' }}
+        run: |
+          if [ "$HAS_API_ID" != "true" ] || [ "$HAS_API_HASH" != "true" ]; then
+            echo "BLOCKED: Missing TELEGRAM_API_ID / TELEGRAM_API_HASH GitHub Secrets."
+            echo "Refusing to use anyone else's API keys."
+            exit 1
+          fi
+          echo "SECRETS_PRESENT: api_id=true api_hash=true keystore=$HAS_KS"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Clone official DrKLO/Telegram (GPLv2+ base)
+        run: |
+          git clone --depth 1 --recursive --shallow-submodules https://github.com/DrKLO/Telegram.git upstream
+
+      - name: Audit upstream AndroidManifest permissions
+        run: |
+          python3 scripts/audit_manifest.py upstream/TMessagesProj/src/main/AndroidManifest.xml > manifest-audit.txt || true
+          cat manifest-audit.txt
+
+      - name: Configure MosheGram branding and API keys from Secrets
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: |
+          source brand/app-branding.env
+          cat > upstream/local.properties << EOF
+          sdk.dir=${ANDROID_HOME}
+          APP_ID=${TELEGRAM_API_ID}
+          APP_HASH=${TELEGRAM_API_HASH}
+          EOF
+          # Rename visible app name to MosheGram (never misleadingly branded as official Telegram)
+          sed -i 's/<string name="AppName">.*<\/string>/<string name="AppName">MosheGram<\/string>/' upstream/TMessagesProj/src/main/res/values/strings.xml || true
+
+      - name: Restore release keystore (if provided)
+        if: ${{ env.HAS_KS == 'true' }}
+        env:
+          HAS_KS: ${{ secrets.KEYSTORE_BASE64 != '' }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 -d > upstream/moshegram-release.keystore
+
+      - name: Build MosheGram Release APK
+        working-directory: upstream
+        run: |
+          chmod +x gradlew
+          ./gradlew :TMessagesProj_AppStandalone:assembleAfatRelease --no-daemon
+
+      - name: Package APK, SHA256, size, and QA report
+        run: |
+          mkdir -p dist
+          APK="$(find upstream -name '*release*.apk' | head -n 1)"
+          if [ -z "$APK" ]; then
+            echo "ERROR: No release APK produced!"
+            exit 1
+          fi
+          cp "$APK" dist/MosheGram-release.apk
+          BYTES="$(stat -c%s dist/MosheGram-release.apk)"
+          SHA="$(sha256sum dist/MosheGram-release.apk | awk '{print $1}')"
+          {
+            echo "APP=MosheGram"
+            echo "FILE=MosheGram-release.apk"
+            echo "SIZE_BYTES=$BYTES"
+            echo "SHA256=$SHA"
+          } > dist/SHA256SUMS.txt
+          cat dist/SHA256SUMS.txt
+          cp manifest-audit.txt dist/manifest-audit.txt
+
+      - name: Upload APK & QA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MosheGram-release-apk
+          path: dist/
+          retention-days: 30

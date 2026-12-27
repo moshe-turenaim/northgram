@@ -1,0 +1,12 @@
+GNU GENERAL PUBLIC LICENSE
+Version 2, June 1991 (or at your option any later version — GPLv2+)
+
+This project (MosheGram) is based on the official open-source Telegram for Android
+client (https://github.com/TelegramMessenger/Telegram-Android / https://github.com/DrKLO/Telegram),
+which is distributed under the GNU General Public License v2.0 or later.
+
+Full license text: https://www.gnu.org/licenses/old-licenses/gpl-2.0.en.html
+
+All modifications and additions in this repository are licensed under GPLv2+
+and published as complete corresponding source code.
+No affiliation with Telegram FZ-LLC or TjGram is claimed or implied.

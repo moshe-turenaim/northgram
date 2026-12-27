@@ -1,0 +1,19 @@
+# Secrets & credentials — NEVER commit
+api.json
+*.session
+*.env
+local.properties
+secrets.*
+*.keystore
+*.jks
+*.p12
+*.pem
+*.key
+# Build outputs
+build/
+*.apk
+*.aab
+*.ap_
+__pycache__/
+*.pyc
+.gradle/
