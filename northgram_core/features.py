@@ -1,4 +1,4 @@
-"""Pure local reference implementation of MosheGram legitimate features (GPLv2+)."""
+"""Pure local reference implementation of NorthGram legitimate features (GPLv2+)."""
 import hashlib
 import hmac
 import json

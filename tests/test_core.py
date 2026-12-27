@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Mock unit tests for MosheGram core features (zero network, zero secrets)."""
+"""Mock unit tests for NorthGram core features (zero network, zero secrets)."""
 import os
 import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from moshegram_core import (
+from northgram_core import (
     ReadControlLog,
     DeletedEditedArchive,
     RegexMessageFilter,
@@ -15,7 +15,7 @@ from moshegram_core import (
 )
 
 
-class TestMosheGramCore(unittest.TestCase):
+class TestNorthGramCore(unittest.TestCase):
     def test_read_control(self):
         rc = ReadControlLog()
         self.assertFalse(rc.on_message_viewed("ch1", 10))

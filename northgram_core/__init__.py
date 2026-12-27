@@ -1,4 +1,4 @@
-"""MosheGram pure reference core modules (GPLv2+, zero secrets, local-only)."""
+"""NorthGram pure reference core modules (GPLv2+, zero secrets, local-only)."""
 from .features import (
     ReadControlLog,
     DeletedEditedArchive,

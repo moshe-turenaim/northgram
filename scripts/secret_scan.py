@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail-fast secret scanner for MosheGram repository (never prints matched secret values)."""
+"""Fail-fast secret scanner for NorthGram repository (never prints matched secret values)."""
 import os
 import re
 import sys
