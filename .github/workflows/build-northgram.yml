@@ -67,6 +67,33 @@ jobs:
           APP_ID=${TELEGRAM_API_ID}
           APP_HASH=${TELEGRAM_API_HASH}
           EOF
+          # Telegram Android reads APP_ID/APP_HASH from BuildVars.java, NOT local.properties.
+          # Inject the Secrets there and fail the build if the upstream dummy values remain.
+          python3 - <<'PYEOF'
+          import os, re, sys
+          api_id = os.environ.get('TELEGRAM_API_ID','').strip()
+          api_hash = os.environ.get('TELEGRAM_API_HASH','').strip()
+          if not api_id.isdigit() or int(api_id) <= 4:
+              print('BLOCKED: TELEGRAM_API_ID secret is not a valid numeric app id'); sys.exit(1)
+          if not re.fullmatch(r'[0-9a-fA-F]{32}', api_hash):
+              print('BLOCKED: TELEGRAM_API_HASH secret is not a 32-char hex hash'); sys.exit(1)
+          path = 'upstream/TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java'
+          src = open(path).read()
+          m_id = re.search(r'public static int APP_ID = (\d+);', src)
+          m_hash = re.search(r'public static String APP_HASH = "([0-9a-fA-F]{32})";', src)
+          if not m_id or not m_hash:
+              print('BLOCKED: APP_ID/APP_HASH lines not found in BuildVars.java'); sys.exit(1)
+          if m_hash.group(1).lower() == api_hash.lower():
+              print('BLOCKED: secret hash equals upstream dummy hash'); sys.exit(1)
+          src = src[:m_id.start(1)] + api_id + src[m_id.end(1):]
+          m_hash = re.search(r'public static String APP_HASH = "([0-9a-fA-F]{32})";', src)
+          src = src[:m_hash.start(1)] + api_hash.lower() + src[m_hash.end(1):]
+          open(path,'w').write(src)
+          check = open(path).read()
+          assert re.search(r'public static int APP_ID = ' + api_id + r';', check)
+          assert api_hash.lower() in check
+          print('BUILDVARS_PATCHED: app_id_and_hash_injected_from_secrets=true dummy_replaced=true')
+          PYEOF
           # Rename visible app name to NorthGram (never misleadingly branded as official Telegram)
           sed -i 's/<string name="AppName">.*<\/string>/<string name="AppName">NorthGram<\/string>/' upstream/TMessagesProj/src/main/res/values/strings.xml || true
 
