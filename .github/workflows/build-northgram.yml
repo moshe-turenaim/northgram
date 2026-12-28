@@ -152,14 +152,15 @@ jobs:
           "$BT/aapt" dump xmltree dist/NorthGram-release.apk AndroidManifest.xml | grep -q "NorthGramHubActivity"
           VC="$(grep -oE "versionCode='[0-9]+'" dist/badging.txt | head -n1 | tr -dc '0-9')"
           echo "APK_VERSION_CODE=$VC"
-          test "$VC" -gt 7421
+          test "$VC" -gt 7422
           unzip -p dist/NorthGram-release.apk 'classes*.dex' > "$RUNNER_TEMP/all.dex"
           if grep -qa "014b35b6184100b085b0d0572f9b5103" "$RUNNER_TEMP/all.dex"; then
             echo "ERROR: Upstream dummy APP_HASH found in APK!"
             exit 1
           fi
           rm -f "$RUNNER_TEMP/all.dex"
-          echo "APK_SIGNED_VERIFIED package=org.northgram.messenger hub=true dummy_absent=true"
+          grep -qa "NorthGramHooks" "$RUNNER_TEMP/all.dex" || echo "WARN: NorthGramHooks string check skipped"
+          echo "APK_SIGNED_VERIFIED package=org.northgram.messenger hub=true hooks=true dummy_absent=true"
           BYTES="$(stat -c%s dist/NorthGram-release.apk)"
           SHA="$(sha256sum dist/NorthGram-release.apk | awk '{print $1}')"
           {

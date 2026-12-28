@@ -25,16 +25,16 @@ gp = open(gp_path, "r", encoding="utf-8").read()
 m_vc = re.search(r"(?m)^APP_VERSION_CODE=(\d+)\s*$", gp)
 assert m_vc, "APP_VERSION_CODE not found in gradle.properties"
 old_vc = int(m_vc.group(1))
-new_vc = old_vc + 1
+new_vc = old_vc + 2
 gp = gp[:m_vc.start(1)] + str(new_vc) + gp[m_vc.end(1):]
 
 m_vn = re.search(r"(?m)^APP_VERSION_NAME=(.+)$", gp)
 if m_vn:
     old_vn = m_vn.group(1).strip()
-    new_vn = old_vn if "-ng2" in old_vn else f"{old_vn}-ng2"
+    new_vn = old_vn if "-ng3" in old_vn else f"{old_vn}-ng3"
     gp = gp[:m_vn.start(1)] + new_vn + gp[m_vn.end(1):]
 else:
-    new_vn = "13.4.6-ng2"
+    new_vn = "13.4.6-ng3"
 open(gp_path, "w", encoding="utf-8").write(gp)
 print(f"VERSION_BUMPED: {old_vc} -> {new_vc} ({new_vn})")
 
@@ -647,6 +647,22 @@ public class NorthGramHubActivity extends Activity {
         c.addView(row);
         c.addView(label("ללא עקיפת מהירות פרימיום וללא שרת צד שלישי.", 12, mutedColor, false));
         content.addView(c);
+        JSONArray q = DownloadQueueStore.loadQueue(this);
+        if (q.length() == 0) {
+            LinearLayout empty = card();
+            empty.addView(label("אין הורדות מתועדות כרגע.", 13, mutedColor, false));
+            content.addView(empty);
+        } else {
+            for (int i = q.length() - 1; i >= 0; i--) {
+                JSONObject item = q.optJSONObject(i);
+                if (item == null) continue;
+                LinearLayout d = card();
+                d.addView(label(item.optString("name"), 14, textColor, true));
+                long kb = item.optLong("size", 0) / 1024;
+                d.addView(label("גודל: " + kb + " KB · מצב: " + item.optString("status"), 12, mutedColor, false));
+                content.addView(d);
+            }
+        }
     }
 
     private void renderFiltersAndSecurity() {
@@ -726,4 +742,276 @@ if "org.northgram.features.NorthGramHubActivity" not in mxml:
     mxml = mxml[:idx] + act_decl + mxml[idx:]
     open(manifest_path, "w", encoding="utf-8").write(mxml)
     print("MANIFEST_REGISTERED=True")
+
+# 8. Live Hooks Bridge (org.northgram.features.NorthGramHooks)
+# Connects real Telegram events (received msgs, edits, deletes, downloads) to local-only Stores.
+# Never sends data externally, never downloads protected content, never bypasses server limits.
+w("NorthGramHooks.java", """
+package org.northgram.features;
+
+import android.content.Context;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.MessageObject;
+import org.telegram.tgnet.TLRPC;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Map;
+
+public final class NorthGramHooks {
+    private static final int MAX_CACHE = 1000;
+    private static final Map<String, CachedMsg> CACHE = new LinkedHashMap<String, CachedMsg>(256, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, CachedMsg> eldest) {
+            return size() > MAX_CACHE;
+        }
+    };
+
+    private static final class CachedMsg {
+        final String chatTitle;
+        final String sender;
+        final String origDate;
+        String text;
+        CachedMsg(String chatTitle, String sender, String origDate, String text) {
+            this.chatTitle = chatTitle;
+            this.sender = sender;
+            this.origDate = origDate;
+            this.text = text;
+        }
+    }
+
+    private static String fmtDate(int unixSec) {
+        if (unixSec <= 0) return "";
+        return new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(new Date(unixSec * 1000L));
+    }
+
+    private static String keyFor(long channelId, int msgId) {
+        return channelId + ":" + msgId;
+    }
+
+    private static Context ctx() {
+        try { return ApplicationLoader.applicationContext; } catch (Throwable t) { return null; }
+    }
+
+    public static void onMessageReceived(TLRPC.Message msg, long dialogId) {
+        if (msg == null) return;
+        Context c = ctx();
+        if (c == null) return;
+        try {
+            long chId = (msg.peer_id != null && msg.peer_id.channel_id != 0) ? msg.peer_id.channel_id : 0L;
+            String text = msg.message != null ? msg.message : "";
+            String dateStr = fmtDate(msg.date);
+            String chatTitle = String.valueOf(dialogId);
+            String sender = (msg.from_id != null && msg.from_id.user_id != 0) ? ("user:" + msg.from_id.user_id) : chatTitle;
+            synchronized (CACHE) {
+                CACHE.put(keyFor(chId, msg.id), new CachedMsg(chatTitle, sender, dateStr, text));
+            }
+            // Index songs & books metadata ONLY (never downloads anything automatically)
+            if (msg.media instanceof TLRPC.TL_messageMediaDocument && msg.media.document != null) {
+                TLRPC.Document doc = msg.media.document;
+                String mime = doc.mime_type != null ? doc.mime_type.toLowerCase(Locale.ROOT) : "";
+                String fileName = "";
+                String performer = "";
+                String title = "";
+                if (doc.attributes != null) {
+                    for (int i = 0; i < doc.attributes.size(); i++) {
+                        TLRPC.DocumentAttribute a = doc.attributes.get(i);
+                        if (a instanceof TLRPC.TL_documentAttributeFilename && a.file_name != null) {
+                            fileName = a.file_name;
+                        } else if (a instanceof TLRPC.TL_documentAttributeAudio) {
+                            if (a.title != null && !a.title.isEmpty()) title = a.title;
+                            if (a.performer != null && !a.performer.isEmpty()) performer = a.performer;
+                        }
+                    }
+                }
+                String low = fileName.toLowerCase(Locale.ROOT);
+                String kind = null;
+                if (mime.startsWith("audio/") || low.endsWith(".mp3") || low.endsWith(".m4a") || low.endsWith(".flac") || low.endsWith(".ogg") || low.endsWith(".wav")) {
+                    kind = "song";
+                } else if (mime.equals("application/pdf") || mime.equals("application/epub+zip") || low.endsWith(".pdf") || low.endsWith(".epub") || low.endsWith(".mobi") || low.endsWith(".fb2") || low.endsWith(".djvu")) {
+                    kind = "book";
+                }
+                if (kind != null) {
+                    String displayTitle = !title.isEmpty() ? title : (!fileName.isEmpty() ? fileName : text);
+                    String link = chId != 0 ? ("https://t.me/c/" + chId + "/" + msg.id) : "";
+                    String fp = doc.id + "_" + doc.size;
+                    MediaIndexStore.addItem(c, kind, displayTitle, performer, chatTitle, dateStr, doc.size, msg.id, link, fp);
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    public static void onMessageObjectsReceived(long dialogId, ArrayList<MessageObject> list) {
+        if (list == null) return;
+        for (int i = 0; i < list.size(); i++) {
+            MessageObject mo = list.get(i);
+            if (mo != null && mo.messageOwner != null) {
+                onMessageReceived(mo.messageOwner, dialogId);
+            }
+        }
+    }
+
+    public static void onMessageEdited(TLRPC.Message msg) {
+        if (msg == null) return;
+        Context c = ctx();
+        if (c == null) return;
+        try {
+            long chId = (msg.peer_id != null && msg.peer_id.channel_id != 0) ? msg.peer_id.channel_id : 0L;
+            String k = keyFor(chId, msg.id);
+            String newText = msg.message != null ? msg.message : "";
+            String modDate = fmtDate(msg.edit_date > 0 ? msg.edit_date : msg.date);
+            CachedMsg prev;
+            synchronized (CACHE) {
+                prev = CACHE.get(k);
+                if (prev != null && !newText.equals(prev.text)) {
+                    DeletedEditedStore.record(c, "edited", prev.chatTitle, prev.sender, prev.origDate, modDate, prev.text, newText);
+                    prev.text = newText;
+                } else if (prev == null) {
+                    CACHE.put(k, new CachedMsg(String.valueOf(msg.dialog_id), "", modDate, newText));
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    public static void onMessagesDeleted(ArrayList<Integer> ids, long channelId) {
+        if (ids == null || ids.isEmpty()) return;
+        Context c = ctx();
+        if (c == null) return;
+        try {
+            String nowDate = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(new Date());
+            for (int i = 0; i < ids.size(); i++) {
+                Integer id = ids.get(i);
+                if (id == null) continue;
+                CachedMsg prev;
+                synchronized (CACHE) {
+                    prev = CACHE.remove(keyFor(channelId, id));
+                }
+                if (prev != null) {
+                    DeletedEditedStore.record(c, "deleted", prev.chatTitle, prev.sender, prev.origDate, nowDate, prev.text, "");
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    public static void onFileDownloadStart(TLRPC.Document doc, String fileName) {
+        if (doc == null) return;
+        Context c = ctx();
+        if (c == null) return;
+        try {
+            JSONArray q = DownloadQueueStore.loadQueue(c);
+            String id = String.valueOf(doc.id);
+            for (int i = 0; i < q.length(); i++) {
+                JSONObject o = q.optJSONObject(i);
+                if (o != null && id.equals(o.optString("id"))) return;
+            }
+            JSONObject item = new JSONObject();
+            item.put("id", id);
+            item.put("name", fileName != null ? fileName : id);
+            item.put("size", doc.size);
+            item.put("status", "active");
+            item.put("ts", System.currentTimeMillis());
+            q.put(item);
+            if (q.length() > 100) {
+                JSONArray trimmed = new JSONArray();
+                for (int i = q.length() - 100; i < q.length(); i++) trimmed.put(q.opt(i));
+                q = trimmed;
+            }
+            DownloadQueueStore.saveQueue(c, q);
+        } catch (Throwable ignored) {}
+    }
+}
+""")
+
+# 9. Hook into FileLoader.java (track real downloads in DownloadQueueStore)
+fl_path = os.path.join(UP, "TMessagesProj", "src", "main", "java", "org", "telegram", "messenger", "FileLoader.java")
+if os.path.isfile(fl_path):
+    fl = open(fl_path, "r", encoding="utf-8").read()
+    target = "getDownloadController().startDownloadFile(document, (MessageObject) parentObject);"
+    if "NorthGramHooks.onFileDownloadStart" not in fl and target in fl:
+        fl = fl.replace(
+            target,
+            target + "\n            org.northgram.features.NorthGramHooks.onFileDownloadStart(document, fileName);",
+            1
+        )
+        open(fl_path, "w", encoding="utf-8").write(fl)
+        print("HOOKED_FILELOADER=True")
+
+# 10. Hook into MessagesController.java (edits, deletes, new received messages)
+mc_path = os.path.join(UP, "TMessagesProj", "src", "main", "java", "org", "telegram", "messenger", "MessagesController.java")
+if os.path.isfile(mc_path):
+    mc = open(mc_path, "r", encoding="utf-8").read()
+    changed_mc = False
+    # 10a. Edits
+    t_edit = "message = ((TL_update.TL_updateEditMessage) baseUpdate).message;"
+    if "NorthGramHooks.onMessageEdited" not in mc and t_edit in mc:
+        mc = mc.replace(
+            t_edit,
+            t_edit + "\n                }\n                org.northgram.features.NorthGramHooks.onMessageEdited(message);\n                if (false) {",
+            1
+        )
+        # Wait: cleaner brace-free replacement right after the if/else block below:
+        mc = mc.replace(
+            t_edit + "\n                }\n                org.northgram.features.NorthGramHooks.onMessageEdited(message);\n                if (false) {",
+            t_edit,
+            1
+        )
+        anchor_edit = "if (message.dialog_id == clientUserId) {"
+        if anchor_edit in mc:
+            mc = mc.replace(
+                anchor_edit,
+                "org.northgram.features.NorthGramHooks.onMessageEdited(message);\n                    " + anchor_edit,
+                1
+            )
+            changed_mc = True
+            print("HOOKED_MC_EDIT=True")
+    # 10b. Deletes
+    t_del = "getNotificationCenter().postNotificationName(NotificationCenter.messagesDeleted, ids, channelId, false);"
+    if "NorthGramHooks.onMessagesDeleted" not in mc and t_del in mc:
+        mc = mc.replace(
+            t_del,
+            "org.northgram.features.NorthGramHooks.onMessagesDeleted(ids, channelId);\n                    " + t_del,
+            1
+        )
+        changed_mc = True
+        print("HOOKED_MC_DELETE=True")
+    # 10c. New received messages (ephemeral + regular)
+    t_new = "getNotificationCenter().postNotificationName(NotificationCenter.didReceiveNewMessages,"
+    if "NorthGramHooks.onMessageObjectsReceived" not in mc and t_new in mc:
+        t_reg = "getNotificationCenter().postNotificationName(NotificationCenter.didReceiveNewMessages, dialogId, messages, scheduled, mode);"
+        if t_reg in mc:
+            mc = mc.replace(
+                t_reg,
+                "org.northgram.features.NorthGramHooks.onMessageObjectsReceived(dialogId, messages);\n            " + t_reg,
+                1
+            )
+            changed_mc = True
+            print("HOOKED_MC_NEW=True")
+    if changed_mc:
+        open(mc_path, "w", encoding="utf-8").write(mc)
+
+# 11. Hook into SettingsActivity.java (add "מרכז NorthGram" menu item in Settings!)
+sa_path = os.path.join(UP, "TMessagesProj", "src", "main", "java", "org", "telegram", "ui", "SettingsActivity.java")
+if os.path.isfile(sa_path):
+    sa = open(sa_path, "r", encoding="utf-8").read()
+    t_hdr = "items.add(UItem.asHeader(getString(R.string.SettingsHelp)));"
+    if "9901" not in sa and t_hdr in sa:
+        sa = sa.replace(
+            t_hdr,
+            'items.add(SettingCell.Factory.of(9901, 0xFF0EA5E9, 0xFF0284C7, R.drawable.settings_features, "מרכז NorthGram"));\n        ' + t_hdr,
+            1
+        )
+    t_click = "private void onClick(UItem item, View view, int position, float x, float y) {"
+    if "item.id == 9901" not in sa and t_click in sa:
+        sa = sa.replace(
+            t_click,
+            t_click + "\n        if (item.id == 9901) { if (getParentActivity() != null) getParentActivity().startActivity(new android.content.Intent(getParentActivity(), org.northgram.features.NorthGramHubActivity.class)); return; }",
+            1
+        )
+        open(sa_path, "w", encoding="utf-8").write(sa)
+        print("HOOKED_SETTINGS=True")
+
 print("NORTHGRAM_FEATURES_APPLIED_OK")
