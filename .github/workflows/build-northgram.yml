@@ -29,7 +29,7 @@ jobs:
           HAS_API_HASH: ${{ secrets.TELEGRAM_API_HASH != '' }}
           HAS_KS: ${{ secrets.KEYSTORE_BASE64 != '' }}
         run: |
-          if [ "$HAS_API_ID" != "true" ] || [ "$HAS_API_HASH" != "true" ]; then
+          if [ "$HAS_API_ID" != "true" ] || [ "$HAS_API_HASH" != "true" ] || [ "$HAS_KS" != "true" ]; then
             echo "BLOCKED: Missing TELEGRAM_API_ID / TELEGRAM_API_HASH GitHub Secrets."
             echo "Refusing to use anyone else's API keys."
             exit 1
@@ -75,13 +75,14 @@ jobs:
           pip install --quiet pillow
           python3 scripts/apply_branding.py upstream
 
-      - name: Restore release keystore (if provided)
-        if: ${{ env.HAS_KS == 'true' }}
+      - name: Restore release keystore from Secret (value never printed)
         env:
-          HAS_KS: ${{ secrets.KEYSTORE_BASE64 != '' }}
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: |
-          echo "$KEYSTORE_BASE64" | base64 -d > upstream/northgram-release.keystore
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/northgram.p12"
+          chmod 600 "$RUNNER_TEMP/northgram.p12"
+          test -s "$RUNNER_TEMP/northgram.p12"
+          echo "KEYSTORE_RESTORED"
 
       - name: Build NorthGram Release APK
         working-directory: upstream
@@ -89,7 +90,11 @@ jobs:
           chmod +x gradlew
           ./gradlew :TMessagesProj_AppStandalone:assembleAfatRelease --no-daemon
 
-      - name: Package APK, SHA256, size, and QA report
+      - name: Sign, verify, package APK, SHA256, size, and QA report
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
         run: |
           mkdir -p dist
           echo "All APK outputs:"
@@ -103,7 +108,17 @@ jobs:
             echo "ERROR: No release APK produced!"
             exit 1
           fi
-          cp "$APK" dist/NorthGram-release.apk
+          BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
+          echo "Build tools: $BT"
+          "$BT/zipalign" -p -f 4 "$APK" dist/NorthGram-aligned.apk
+          "$BT/apksigner" sign --ks "$RUNNER_TEMP/northgram.p12" --ks-type PKCS12 --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD --out dist/NorthGram-release.apk dist/NorthGram-aligned.apk
+          rm -f dist/NorthGram-aligned.apk "$RUNNER_TEMP/northgram.p12"
+          "$BT/apksigner" verify --verbose --print-certs dist/NorthGram-release.apk | tee dist/apksigner-verify.txt
+          grep -q "Verified using v2 scheme.*: true" dist/apksigner-verify.txt
+          "$BT/aapt" dump badging dist/NorthGram-release.apk > dist/badging.txt
+          head -n 3 dist/badging.txt
+          grep -q "package: name='org.northgram.messenger'" dist/badging.txt
+          echo "APK_SIGNED_VERIFIED package=org.northgram.messenger"
           BYTES="$(stat -c%s dist/NorthGram-release.apk)"
           SHA="$(sha256sum dist/NorthGram-release.apk | awk '{print $1}')"
           {
