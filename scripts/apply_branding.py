@@ -123,4 +123,16 @@ for root, _dirs, files in os.walk(UP):
             open(path, "w").write(BG_XML); xml_count += 1
 print(f"adaptive/monochrome drawables replaced: {xml_count}")
 assert xml_count >= 5, xml_count
+
+# 4) google-services.json must name the new package or processGoogleServices fails
+gs = 0
+for root, _dirs, files in os.walk(UP):
+    if "google-services.json" in files:
+        path = os.path.join(root, "google-services.json")
+        txt = open(path).read()
+        if "org.telegram.messenger" in txt:
+            open(path, "w").write(txt.replace("org.telegram.messenger", "org.northgram.messenger"))
+            gs += 1
+print(f"google-services.json updated: {gs}")
+assert gs >= 1
 print("NorthGram branding applied")
