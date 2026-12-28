@@ -6,6 +6,8 @@ from .features import (
     MediaLibraryIndex,
     ChatLock,
     AdvancedLocalSearch,
+    DownloadQueueManager,
+    EncryptedLocalBackup,
 )
 __all__ = [
     "ReadControlLog",
@@ -14,4 +16,6 @@ __all__ = [
     "MediaLibraryIndex",
     "ChatLock",
     "AdvancedLocalSearch",
+    "DownloadQueueManager",
+    "EncryptedLocalBackup",
 ]
