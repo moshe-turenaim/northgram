@@ -70,6 +70,11 @@ jobs:
           # Rename visible app name to NorthGram (never misleadingly branded as official Telegram)
           sed -i 's/<string name="AppName">.*<\/string>/<string name="AppName">NorthGram<\/string>/' upstream/TMessagesProj/src/main/res/values/strings.xml || true
 
+      - name: Apply NorthGram package id and distinct launcher icon
+        run: |
+          pip install --quiet pillow
+          python3 scripts/apply_branding.py upstream
+
       - name: Restore release keystore (if provided)
         if: ${{ env.HAS_KS == 'true' }}
         env:
